@@ -76,7 +76,7 @@ Server A    Server B
 | Go 1.26+ | `go install github.com/rohitgollarahalli/mcpx/cmd/mcpx@latest` |
 | From source | `git clone https://github.com/rohitgollarahalli/mcpx && cd mcpx && go build -o mcpx ./cmd/mcpx` |
 
-- The install script downloads the release binary for your system, checks its SHA-256 checksum and installs it to `~/.local/bin`. Set `MCPX_VERSION=v0.3.0` to pin a release and `INSTALL_DIR=/usr/local/bin` to change the location.
+- The install script downloads the release binary for your system, checks its SHA-256 checksum and installs it to `~/.local/bin`. Set `MCPX_VERSION=v0.4.0` to pin a release and `INSTALL_DIR=/usr/local/bin` to change the location.
 - The released Docker image runs as a non-root user (uid 65532) on a distroless base, so the mounted config must be world-readable (`chmod 644 mcpx.yaml`). Inside the container, `localhost` is the container itself, so point backend URLs at hosts it can reach. (The `Dockerfile` for building from source also runs as non-root, on Alpine.)
 - Use Docker for the gateway. `mcpx scan` reads your local client configs, so run it from a binary.
 - Release archives are signed. See [SECURITY.md](SECURITY.md#verifying-a-release).
@@ -103,11 +103,17 @@ The mock offers three tools: `echo`, `read_file` and `dangerous_delete`.
 
 Run `mcpx --help` (or `mcpx help`) to list the commands and gateway flags.
 
+On this first run the gateway logs a warning that auth is off and there is no Host check, so a web page could reach it through DNS rebinding. That is expected for a local demo; step 4 turns auth on, and [Host check](docs/configuration.md#host-check-dns-rebinding) explains `allowed_hosts`.
+
 [`examples/demo.yaml`](examples/demo.yaml) forwards `/mcp/demo` to the mock and denies `dangerous_delete`.
 
-**3. Talk to the mock through the gateway.** In a second terminal:
+**3. Talk to the mock through the gateway.** In a second terminal. A real client starts with `initialize`; the mock does not require it, but it works the same way:
 
 ```bash
+curl -s localhost:8080/mcp/demo \
+  -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"quickstart","version":"0"}}}' | jq -r '.result.serverInfo.name'
+# mock-mcp
+
 curl -s localhost:8080/mcp/demo \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq '.result.tools[].name'
 # "echo"
@@ -209,7 +215,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: rohitgollarahalli/mcpx@v0.3.0   # or pin to a commit SHA
+      - uses: rohitgollarahalli/mcpx@v0.4.0   # or pin to a commit SHA
         with:
           paths: .mcp.json .vscode/mcp.json
           fail-on: high
@@ -223,7 +229,7 @@ jobs:
 |---|---|---|
 | `paths` | `.mcp.json` | Config files to scan, separated by spaces or newlines. Paths that contain spaces are not supported. |
 | `fail-on` | `high` | Fail at or above this severity: `info`, `low`, `medium`, `high`, `critical`, or `none`. |
-| `version` | pinned release | mcpx release to install (checksum verified), such as `v0.3.0`, or `source` to build the action's own commit (needs Go on the runner). |
+| `version` | pinned release | mcpx release to install (checksum verified), such as `v0.4.0`, or `source` to build the action's own commit (needs Go on the runner). |
 | `baseline` | none | Baseline file of tool hashes, to flag changed tools (rug pulls). **Commit the file**: if it is not in the checkout, every run creates a new one, records the tools as they are now, and detects nothing. |
 | `upload-sarif` | `true` | Upload to code scanning. Private repositories need GitHub Code Security; set `false` otherwise. |
 
