@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rohitgollarahalli/mcpx/internal/config"
 	"github.com/rohitgollarahalli/mcpx/internal/integrity"
@@ -92,6 +95,67 @@ func TestStartupServesWhenAuditLogCannotBeOpened(t *testing.T) {
 		t.Errorf("startup did not log the audit error:\n%s", logs)
 	}
 	childPid(t, rl.handler, "up")
+}
+
+// Startup: the "mcpx gateway starting" line reports the audit logger that is
+// actually running, not the config setting: audit=false when the log file
+// cannot be opened, audit=true when it can (#257).
+func TestStartupLineReportsAuditState(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ audit, want string }{
+		"audit log cannot be opened": {auditFileYAML(filepath.Join(t.TempDir(), "missing", "audit.log")), "audit=false"},
+		"audit log opened":           {auditFileYAML(filepath.Join(t.TempDir(), "audit.log")), "audit=true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mcpx.yaml")
+			writeConfig(t, path, "listen: 127.0.0.1:0\n"+tc.audit+"servers:\n  - name: a\n    url: http://127.0.0.1:1/mcp\n")
+
+			cmd := exec.Command(exe, "-c", path) //nolint:gosec // the test binary itself
+			cmd.Env = append(os.Environ(), runMainEnv+"=1")
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan string, 1)
+			go func() {
+				var logs strings.Builder
+				sc := bufio.NewScanner(stderr)
+				for sc.Scan() {
+					logs.WriteString(sc.Text() + "\n")
+					if strings.Contains(sc.Text(), "mcpx gateway starting") {
+						break
+					}
+				}
+				done <- logs.String()
+			}()
+			var logs string
+			select {
+			case logs = <-done:
+			case <-time.After(30 * time.Second):
+				t.Error("gateway did not log its startup line within 30s")
+			}
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			if t.Failed() {
+				return
+			}
+			line := ""
+			for _, l := range strings.Split(logs, "\n") {
+				if strings.Contains(l, "mcpx gateway starting") {
+					line = l
+				}
+			}
+			if !strings.Contains(line, tc.want) {
+				t.Errorf("startup line = %q, want it to contain %q\nlogs:\n%s", line, tc.want, logs)
+			}
+		})
+	}
 }
 
 // When the gateway can't be built at startup, requests refused before the
