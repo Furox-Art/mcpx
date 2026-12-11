@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"github.com/rohitgollarahalli/mcpx/internal/config"
+	"github.com/rohitgollarahalli/mcpx/internal/integrity"
+	"github.com/rohitgollarahalli/mcpx/internal/metrics"
+	"github.com/rohitgollarahalli/mcpx/internal/stdio"
 )
 
 func auditFileYAML(path string) string {
@@ -120,6 +123,31 @@ func TestStartupAuditsWhenGatewayBuildFails(t *testing.T) {
 	}
 	if holdsOpen(auditPath) {
 		t.Error("the startup audit log is still open after a good reload")
+	}
+}
+
+// The startup line must report the built logger, not the config: when the
+// audit log cannot be opened the gateway serves without one, so the line
+// has to say audit=false even though the config enables it (#257).
+func TestStartupAuditLoggerReportsEnabledState(t *testing.T) {
+	built := func(t *testing.T, auditYAML string) bool {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "mcpx.yaml")
+		writeConfig(t, path, stdioHeader+auditYAML+"servers:\n")
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, al := buildHandler(cfg, metrics.New(), integrity.NewStore(integrity.ModeOff), nil, stdio.NewManager(), nil)
+		t.Cleanup(func() { _ = al.Close() })
+		return al.Enabled()
+	}
+	if built(t, auditFileYAML(filepath.Join(t.TempDir(), "missing", "audit.log"))) {
+		t.Error("audit log could not be opened, want the startup logger disabled")
+	}
+	if !built(t, auditFileYAML(filepath.Join(t.TempDir(), "audit.log"))) {
+		t.Error("audit log opened, want the startup logger enabled")
 	}
 }
 
